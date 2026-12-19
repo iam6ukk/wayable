@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -248,6 +249,7 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
         ? _common!.addr1
         : widget.spot.addr1;
     final addr2 = _common?.addr2;
+    final fullAddress = addr2 == null ? addr1 : '$addr1 $addr2';
     final isBookmarked = ref.watch(
       bookmarkProvider.select((state) => state.isSaved(widget.spot.contentId)),
     );
@@ -307,15 +309,43 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
         ),
         SizedBox(height: 6.h),
         Text(
-          addr2 == null ? addr1 : '$addr1 $addr2',
+          fullAddress,
           style: TextStyle(
             fontSize: 12.sp,
             fontWeight: FontWeight.w300,
             color: AppColors.textSecondary,
           ),
         ),
+        if (fullAddress.trim().isNotEmpty) ...[
+          SizedBox(height: 6.h),
+          Semantics(
+            label: '주소 복사',
+            button: true,
+            excludeSemantics: true,
+            child: GestureDetector(
+              onTap: () => _copyAddress(fullAddress),
+              behavior: HitTestBehavior.opaque,
+              child: Text(
+                '주소 복사',
+                style: TextStyle(
+                  fontSize: 12.sp,
+                  fontWeight: FontWeight.w400,
+                  color: AppColors.primary,
+                  decoration: TextDecoration.underline,
+                  decorationColor: AppColors.primary,
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
+  }
+
+  Future<void> _copyAddress(String address) async {
+    await Clipboard.setData(ClipboardData(text: address.trim()));
+    if (!mounted) return;
+    showAndroidToast(context, '주소가 복사되었습니다.');
   }
 
   // TalkBack이 켜져 있으면 좌우 스와이프 제스처를 TalkBack 자신의 다음/이전
