@@ -1,5 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart' show kMinFlingVelocity;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:geolocator/geolocator.dart';
@@ -65,6 +69,7 @@ const _kKeywordSearchPageSize = 600;
 /// 카카오맵 SDK의 POI 아이콘(KImage.fromAsset)이 비트맵만 지원해 SVG를 직접 쓸 수 없다.
 /// (643:224/226은 이름만 비슷한 별도 초안 도형이라 실제로 쓰이는 노드가 아니었음.)
 const _kActivePinSize = 32.0;
+
 /// map_pin_inactive.png는 원래 캔버스(72×72) 안에 원이 거의 꽉 차게(약 96%)
 /// 그려져 있어서, POI 렌더링 시 다운스케일/안티에일리어싱 여백이 없어 테두리가
 /// 살짝 잘려 보였다(활성 핀은 캔버스 대비 원이 약 70%만 차지해 이 문제가 없음).
@@ -80,6 +85,15 @@ const _kMyLocationDotSize = 20.0;
 /// 높이가 다르다.
 const _kTopBandHeightIdle = 117.0;
 const _kTopBandHeightResults = 80.0;
+
+/// 상단 검색창의 위치/높이([_SearchBar]와 build()의 Positioned와 같은 값).
+/// 바텀시트를 끝까지 올렸을 때 멈출 위치를 계산하는 데 쓴다.
+const _kSearchBarTop = 18.23;
+const _kSearchBarHeight = 40.0;
+
+/// 바텀시트를 끝까지 올렸을 때 검색창 아래로 남겨두는 여백(카카오맵처럼
+/// 검색창 바로 아래에서 멈춘다).
+const _kSheetTopGap = 12.0;
 
 /// 바텀시트 카드 한 줄의 고정 높이. ListView가 이 간격으로 딱 맞춰 스크롤해야
 /// "지금 스크롤 offset ÷ 카드 높이"만으로 맨 위에 온 카드 index를 바로
@@ -217,10 +231,24 @@ double _cardExtentFor(TourSpot spot, double chipRowHeight) {
   return extent;
 }
 
+/// 바텀시트 중간 단계(처음 열릴 때 높이 — 지도와 목록이 같이 보이는 상태).
+/// 상단 단계(검색창 바로 아래까지, 목록만 보이는 상태)는 화면 높이에 따라
+/// 달라서 build()에서 계산한다.
 const _kSheetHeightFraction = 0.45;
-// 시트를 아래로 내렸을 때 남는 최소 높이(필터 pill 줄 정도만 보이는 선) —
-// 다시 위로 끌어올릴 수 있는 손잡이 역할을 한다.
-const _kSheetMinHeightFraction = 0.16;
+// 시트 하단 단계는 필터 줄(1차 pill 줄 + 아래 구분선)까지만 보이는 높이다 —
+// 다시 위로 끌어올리는 손잡이 역할. 예전엔 화면 비율(0.16)로 고정해서 필터
+// 줄 아래로 목록 윗부분이 살짝 비쳐 보였다. 이제 아래 값들(_ResultSheet 상단
+// 여백, _FilterSection pill 줄·여백·구분선)로 실제 높이를 구해 build()에서
+// 비율로 바꾼다. 화면이 아주 작을 때 중간 단계를 넘지 않게 상한을 둔다.
+const _kSheetHeaderTopGap = 18.0;
+const _kFilterPillHeight = 33.0;
+const _kFilterInfoIconSize = 29.0;
+const _kFilterRowBottomGap = 16.0;
+const _kFilterDividerHeight = 0.5;
+const _kSheetMinHeightFractionCap = 0.3;
+
+/// 시트 높이 비율 비교용 오차.
+const _kSheetSizeEpsilon = 0.01;
 
 /// 편의정보 칩은 카드 한 줄에 다 담기 어려우니 최대 5개까지만 보여준다
 /// (피그마 831:763 등 결과 카드가 항상 칩 5개짜리 슬롯으로 그려져 있음).
@@ -275,10 +303,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
   final _kakaoLocalService = KakaoLocalService();
   final _tourSpotService = TourSpotService();
   final _searchController = TextEditingController();
-  // DraggableScrollableSheet가 매번 builder에서 내려주는 컨트롤러 — 시트가
-  // 아예 닫혔다가(뒤로가기) 다시 열리면 새 인스턴스로 바뀌므로 field로 들고
-  // 있다가 바뀔 때만 리스너를 다시 붙인다([_bindSheetScrollController]).
-  ScrollController? _sheetScrollController;
+  // 결과 목록 전용 스크롤 컨트롤러. DraggableScrollableSheet가 builder로
+  // 내려주는 컨트롤러를 목록에 그대로 쓰면, 시트가 중간 단계일 때 목록을
+  // 위로 끌면 목록이 아니라 시트가 먼저 커져서(그 컨트롤러의 기본 동작)
+  // 중간 단계에선 목록을 스크롤할 수 없었다. 목록은 이 컨트롤러로 항상
+  // 스스로 스크롤하고, 시트 높이는 필터 줄 드래그와 "목록 맨 위에서 아래로
+  // 당기기"([_ListPullDownToCollapse])로만 바뀐다.
+  final _listScrollController = ScrollController(keepScrollOffset: false);
   // 필터 pill 줄 영역을 손으로 끌 때(리스트가 아닌 고정 영역) 시트 크기를
   // 직접 조작하기 위한 컨트롤러.
   final _sheetController = DraggableScrollableController();
@@ -313,6 +344,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // DraggableScrollableSheet가 지금 차지하고 있는 화면 높이 비율. 내 위치
   // 버튼을 시트 바로 위에 붙이려면 드래그로 계속 바뀌는 이 값을 알아야 한다.
   double _sheetExtent = _kSheetHeightFraction;
+  // 지도(=시트 부모 영역)의 논리 픽셀 높이. build()의 LayoutBuilder에서
+  // 매번 갱신하며, 카메라를 "지도가 실제로 보이는 영역"의 가운데에 맞출 때
+  // 쓴다([_visibleMapCenterY]).
+  double _layoutHeight = 0;
+  // DraggableScrollableSheet는 다시 그려질 때 snapSizes가 "다른 리스트 객체"면
+  // 단계가 바뀐 걸로 보고 가장 가까운 단계로 강제로 되돌린다(goBallistic).
+  // 시트가 움직일 때마다 이 화면이 다시 그려지므로, 매번 새 리스트를 넘기면
+  // 사용자가 목록을 잡고 끄는 도중에 계속 끊겨 시트가 따라오지 않았다(실기기
+  // 확인). 값이 같으면 같은 객체를 재사용한다.
+  List<double>? _cachedSnapSizes;
+  // [_visibleCenterOffset] 결과(줌 단계·레이아웃별)와, 카메라 이동 요청 순번
+  // ([_moveCameraToVisibleCenter]에서 마지막 요청만 반영하는 데 쓴다).
+  final Map<String, (double, double)> _visibleCenterOffsetCache = {};
+  // 바텀시트 필터 줄의 실제 높이(_ResultSheet가 재서 알려준다). 하단 단계
+  // 높이로 쓴다.
+  double? _sheetHeaderHeight;
+  int _cameraMoveSeq = 0;
   Key _mapKey = UniqueKey();
   // SpotDetailScreen 등이 Navigator.push로 이 화면 위에 얹히는 동안 true.
   // 탭 전환이 아니라 MainShell의 Offstage가 안 걸리는 경우라, 하이브리드
@@ -324,6 +372,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _listScrollController.addListener(_handleListScroll);
     // 지도 플랫폼 뷰가 만들어지는 동안(onMapReady 호출 전) GPS 조회를 병렬로
     // 미리 시작해서, 지도가 뜨자마자 바로 카메라를 옮길 수 있게 한다.
     _initialPositionFuture = _locationService.getCurrentPosition();
@@ -397,6 +446,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _minFitLevel = null;
       _expandedFilter = null;
       _showInfoTooltip = false;
+      // 다음 검색에서 시트는 새로 만들어지며 중간 단계로 열린다 — 내 위치
+      // 버튼 위치 계산도 그 값에서 시작해야 한다.
+      _sheetExtent = _kSheetHeightFraction;
     });
     _searchController.clear();
     _renderResultMarkers(const []);
@@ -412,21 +464,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // 정상적인 뒤로가기까지 막아버리니 반드시 꺼둔다.
     ref.read(localBackInterceptActiveProvider.notifier).state = false;
     _searchController.dispose();
-    // DraggableScrollableSheet가 자기가 만든 scrollController는 알아서
-    // dispose하므로 여기서는 리스너만 떼어낸다.
-    _sheetScrollController?.removeListener(_handleListScroll);
+    _listScrollController
+      ..removeListener(_handleListScroll)
+      ..dispose();
     _sheetController.dispose();
     super.dispose();
-  }
-
-  /// DraggableScrollableSheet의 builder는 시트가 새로 열릴 때마다(뒤로가기로
-  /// 닫혔다가 마커 탭으로 재오픈 등) 새 ScrollController를 내려줄 수 있어서,
-  /// 리스너가 옛 컨트롤러에 남아있지 않도록 바뀔 때만 갈아 끼운다.
-  void _bindSheetScrollController(ScrollController controller) {
-    if (identical(_sheetScrollController, controller)) return;
-    _sheetScrollController?.removeListener(_handleListScroll);
-    _sheetScrollController = controller;
-    controller.addListener(_handleListScroll);
   }
 
   /// 위치를 확정할 때마다 공통으로 하는 일: 로딩 오버레이를 내리고, 내 위치
@@ -572,8 +614,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final controller = _mapController;
     if (controller == null) return;
 
-    final cameraPosition = await controller.getCameraPosition();
-    final latLng = cameraPosition.position;
+    // 검색 결과가 떠 있는 동안에는 카메라 중심이 아니라 "보이는 지도 영역의
+    // 가운데"가 사용자가 보고 있는 위치다 — 활성 핀도 그 자리에 맞춰 두므로
+    // ([_moveCameraToVisibleCenter]), 재검색 기준점도 같은 곳이어야 한다.
+    final visibleCenterY = _visibleMapCenterY();
+    final LatLng latLng;
+    if (visibleCenterY != null) {
+      latLng =
+          await _latLngAtScreen(
+            controller,
+            MediaQuery.sizeOf(context).width / 2,
+            visibleCenterY,
+          ) ??
+          (await controller.getCameraPosition()).position;
+    } else {
+      latLng = (await controller.getCameraPosition()).position;
+    }
     if (!mounted) return;
     setState(() => _currentPosition = latLng);
     _regionCode =
@@ -687,8 +743,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _activeIndex = 0;
       _isLoading = false;
     });
-    if (_sheetScrollController?.hasClients ?? false) {
-      _sheetScrollController!.jumpTo(0);
+    if (_listScrollController.hasClients) {
+      _listScrollController.jumpTo(0);
+    }
+    // 시트를 하단(필터 줄만 보이는 상태)까지 내려둔 채 다시 조회하면 결과가
+    // 안 보이므로 중간 단계로 올린다. 중간/상단에서 조회했을 땐 높이를 그대로
+    // 둔다(목록을 보던 흐름 유지).
+    if (_sheetController.isAttached &&
+        _sheetController.size < _kSheetHeightFraction - _kSheetSizeEpsilon) {
+      _sheetController.animateTo(
+        _kSheetHeightFraction,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
     }
     // 검색/카테고리 선택 직후에는 목록 맨 위(활성) 여행지가 화면 중앙에
     // 오도록 카메라도 같이 옮긴다 — 카카오맵 장소 리스트와 동일한 동작.
@@ -749,9 +816,147 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void> _focusCameraOn(int index) async {
     if (index < 0 || index >= _results.length) return;
     final spot = _results[index];
-    await _mapController?.moveCamera(
-      CameraUpdate.newCenterPosition(LatLng(spot.mapY!, spot.mapX!)),
+    await _moveCameraToVisibleCenter(
+      LatLng(spot.mapY!, spot.mapX!),
       animation: const CameraAnimation(250),
+    );
+  }
+
+  /// 지도가 실제로 보이는 영역(상단 검색창 밴드 아래 ~ 바텀시트 위)의 세로
+  /// 가운데 y좌표(논리 픽셀). 검색 결과가 없으면 시트가 없으니 null.
+  ///
+  /// 시트는 항상 중간 단계에 있다고 보고 계산한다 — 상단 단계에선 지도가
+  /// 안 보이고, 하단 단계에서 마커를 탭하면 시트가 중간으로 올라오므로
+  /// ([_handleMarkerTap]), 시트가 움직이는 도중의 높이를 쓰면 카메라 위치가
+  /// 들쭉날쭉해질 뿐이다.
+  double? _visibleMapCenterY() {
+    if (!_hasSearched || _layoutHeight <= 0) return null;
+    final top = MediaQuery.paddingOf(context).top + _kTopBandHeightResults.h;
+    final bottom = _layoutHeight * (1 - _kSheetHeightFraction);
+    if (bottom <= top) return null;
+    return (top + bottom) / 2;
+  }
+
+  void _handleSheetHeaderHeight(double height) {
+    if (!mounted) return;
+    final previous = _sheetHeaderHeight;
+    if (previous != null && (previous - height).abs() < 0.5) return;
+    // 시트가 하단 단계(=필터 줄 높이)에 있었다면, 필터 줄 높이가 바뀐 뒤에도
+    // 하단 단계에 붙어 있게 한다. 2차 옵션을 펼칠 땐 최소 높이가 커지며
+    // 시트가 자동으로 따라 올라가지만, 접을 땐 시트가 예전 높이에 그대로
+    // 남아 필터 줄 아래로 목록이 살짝 보였다.
+    final oldMin = _cachedSnapSizes?.first;
+    final wasAtBottom =
+        oldMin != null &&
+        _sheetController.isAttached &&
+        _sheetController.size <= oldMin + _kSheetSizeEpsilon;
+    setState(() => _sheetHeaderHeight = height);
+    if (!wasAtBottom) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final newMin = _cachedSnapSizes?.first;
+      if (!mounted || newMin == null || !_sheetController.isAttached) return;
+      if ((_sheetController.size - newMin).abs() < 0.001) return;
+      _sheetController.animateTo(
+        newMin,
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  /// 화면 좌표 → 지도 좌표. 카카오맵 SDK는 물리 픽셀 단위라 변환해서 넘긴다.
+  Future<LatLng?> _latLngAtScreen(
+    KakaoMapController controller,
+    double x,
+    double y,
+  ) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return controller.fromScreenPoint((x * ratio).round(), (y * ratio).round());
+  }
+
+  /// [target]이 화면 정중앙이 아니라, 바텀시트에 가려지지 않은 지도 영역의
+  /// 가운데에 오도록 카메라를 옮긴다(카카오맵 장소 리스트와 같은 동작).
+  /// 그냥 중앙에 맞추면 시트가 화면 아래 45%를 덮고 있어서 핀이 시트 경계에
+  /// 바로 붙어 보였다.
+  ///
+  /// 카카오맵 SDK에는 카메라 padding 옵션이 없어서, 지금 줌에서 "화면 정중앙"과
+  /// "보이는 영역 가운데"의 좌표 차이를 구해 그만큼 카메라 중심을 밀어준다.
+  /// [zoomLevel]을 바꾸면서 이동할 때는 줌 한 단계마다 거리가 2배씩 달라지는
+  /// 만큼 그 차이도 같이 보정한다.
+  /// "화면 정중앙 좌표 - 보이는 영역 가운데 좌표"(위도, 경도 차이). 이만큼
+  /// 카메라 중심을 밀면 목표 지점이 보이는 영역 가운데에 온다.
+  ///
+  /// 두 좌표를 카카오맵에 따로 물어봐야 해서, 그 사이에 카메라가 움직이고
+  /// 있으면(직전 이동 애니메이션 중) 차이값이 틀어진다 — 목록을 빠르게
+  /// 스크롤한 뒤 활성 핀이 가운데에 안 오던 원인. 그래서 정중앙을 앞뒤로 두 번
+  /// 읽어 카메라가 멈춰 있을 때만 값을 믿고, 줌 단계별로 저장해 재사용한다
+  /// (같은 줌에서 이 차이는 카메라 위치와 거의 무관하다). 아직 잴 수 없으면
+  /// 저장된 값이 없는 한 null.
+  Future<(double, double)?> _visibleCenterOffset(
+    KakaoMapController controller,
+    int zoomLevel,
+    double visibleCenterY,
+  ) async {
+    final key = '$zoomLevel:${visibleCenterY.round()}:${_layoutHeight.round()}';
+    final cached = _visibleCenterOffsetCache[key];
+    if (cached != null) return cached;
+
+    final x = MediaQuery.sizeOf(context).width / 2;
+    final before = await _latLngAtScreen(controller, x, _layoutHeight / 2);
+    final visible = await _latLngAtScreen(controller, x, visibleCenterY);
+    final after = await _latLngAtScreen(controller, x, _layoutHeight / 2);
+    if (before == null || visible == null || after == null) return null;
+    final moved =
+        (before.latitude - after.latitude).abs() > 1e-7 ||
+        (before.longitude - after.longitude).abs() > 1e-7;
+    if (moved) return null;
+
+    final offset = (
+      before.latitude - visible.latitude,
+      before.longitude - visible.longitude,
+    );
+    _visibleCenterOffsetCache[key] = offset;
+    return offset;
+  }
+
+  Future<void> _moveCameraToVisibleCenter(
+    LatLng target, {
+    int? zoomLevel,
+    CameraAnimation? animation,
+  }) async {
+    final controller = _mapController;
+    if (controller == null) return;
+    // 목록을 빠르게 스크롤하면 이 함수가 연달아 불리는데, 앞선 호출의 await가
+    // 늦게 끝나 오래된 위치로 카메라를 덮어쓰지 않도록 마지막 호출만 반영한다.
+    final seq = ++_cameraMoveSeq;
+
+    var center = target;
+    final visibleCenterY = _visibleMapCenterY();
+    if (visibleCenterY != null) {
+      final cameraPosition = await controller.getCameraPosition();
+      final offset = await _visibleCenterOffset(
+        controller,
+        cameraPosition.zoomLevel,
+        visibleCenterY,
+      );
+      if (offset != null) {
+        final scale = zoomLevel == null
+            ? 1.0
+            : math.pow(2, cameraPosition.zoomLevel - zoomLevel).toDouble();
+        center = LatLng(
+          target.latitude + offset.$1 * scale,
+          target.longitude + offset.$2 * scale,
+        );
+      }
+    }
+    if (!mounted ||
+        !identical(controller, _mapController) ||
+        seq != _cameraMoveSeq) {
+      return;
+    }
+    await controller.moveCamera(
+      CameraUpdate.newCenterPosition(center, zoomLevel: zoomLevel),
+      animation: animation,
     );
   }
 
@@ -773,8 +978,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _handleListScroll() {
-    final controller = _sheetScrollController;
-    if (_isProgrammaticScroll || _results.isEmpty || controller == null) {
+    final controller = _listScrollController;
+    if (_isProgrammaticScroll || _results.isEmpty || !controller.hasClients) {
       return;
     }
     final index = _activeIndexForOffset(controller.offset);
@@ -802,15 +1007,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (reopening) _sheetExtent = _kSheetHeightFraction;
     });
     if (previous != index) await _syncActiveMarkerStyle(previous, index);
+    // 시트를 하단까지 내려둔 상태에서 마커를 탭하면, 목록이 그 카드로
+    // 스크롤돼도 화면엔 거의 안 보인다 — 카드가 보이도록 중간 단계로 올린다.
+    if (!reopening &&
+        _sheetController.isAttached &&
+        _sheetController.size < _kSheetHeightFraction - _kSheetSizeEpsilon) {
+      await _sheetController.animateTo(
+        _kSheetHeightFraction,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
     await _focusCameraOn(index);
 
     if (reopening) {
-      // 시트가 이번 탭으로 새로 열렸다면 DraggableScrollableSheet가 다음
-      // 프레임에야 scrollController를 내려준다.
+      // 시트가 이번 탭으로 새로 열렸다면 목록은 다음 프레임에야 그려져
+      // 스크롤 컨트롤러에 붙는다.
       await WidgetsBinding.instance.endOfFrame;
     }
-    final controller = _sheetScrollController;
-    if (controller != null && controller.hasClients) {
+    final controller = _listScrollController;
+    if (controller.hasClients) {
       _isProgrammaticScroll = true;
       var targetOffset = 0.0;
       for (var i = 0; i < index; i++) {
@@ -872,8 +1088,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     final latLng = LatLng(position.latitude, position.longitude);
     setState(() => _currentPosition = latLng);
-    await _mapController?.moveCamera(
-      CameraUpdate.newCenterPosition(latLng, zoomLevel: _kDefaultZoomLevel),
+    // 검색 결과 시트가 떠 있으면 내 위치도 시트에 가려지지 않는 영역
+    // 가운데로 맞춘다(시트가 없으면 그냥 화면 중앙).
+    await _moveCameraToVisibleCenter(
+      latLng,
+      zoomLevel: _kDefaultZoomLevel,
       animation: const CameraAnimation(300),
     );
     await _updateMyLocationMarker(latLng);
@@ -967,6 +1186,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
           setState(() => _expandedFilter = null);
           return;
         }
+        // 시트를 중간보다 위로 올려둔 상태라면 검색을 바로 접지 않고 먼저
+        // 중간 단계로 내린다(카카오맵과 같은 동작). 한 번 더 누르면 그때 초기화.
+        if (_sheetController.isAttached &&
+            _sheetController.size >
+                _kSheetHeightFraction + _kSheetSizeEpsilon) {
+          _sheetController.animateTo(
+            _kSheetHeightFraction,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          );
+          return;
+        }
         // 시트만 접는 게 아니라 검색 상태 자체를 초기화한다 — 그냥
         // _hasSearched만 false로 돌리면 선택된 카테고리·마커·목록이 그대로
         // 남아있어서, 지도 위 카테고리 칩은 선택된 것처럼 보이는데 그
@@ -976,6 +1207,52 @@ class _MapScreenState extends ConsumerState<MapScreen>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final sheetHeight = constraints.maxHeight * _sheetExtent;
+          _layoutHeight = constraints.maxHeight;
+
+          // 시트 상단 단계: 검색창 바로 아래(+여백)까지. 화면 높이마다 비율이
+          // 달라서 여기서 계산한다. 아주 작은 화면에서 중간 단계보다 낮아지면
+          // 단계 순서가 뒤집혀 DraggableScrollableSheet가 assert로 죽으므로
+          // 중간 단계보다는 항상 높게 보정한다.
+          final sheetTopLimit =
+              topInset + (_kSearchBarTop + _kSearchBarHeight + _kSheetTopGap).h;
+          final sheetMaxFraction = math
+              .max(
+                1 - sheetTopLimit / constraints.maxHeight,
+                _kSheetHeightFraction + 0.05,
+              )
+              .clamp(0.0, 1.0);
+
+          // 하단 단계: 필터 줄까지만 보이는 높이. 실제로 그려진 높이를 재서
+          // 쓰고(기기별 폰트·글자 크기, 2차 옵션 펼침까지 그대로 반영), 아직
+          // 못 쟀을 때(첫 프레임)만 설계 값으로 계산한다.
+          final sheetHeaderHeight =
+              _sheetHeaderHeight ??
+              _kSheetHeaderTopGap.h +
+                  math.max(_kFilterPillHeight.h, _kFilterInfoIconSize.r) +
+                  _kFilterRowBottomGap.h +
+                  _kFilterDividerHeight.h;
+          final sheetMinFraction = math.min(
+            sheetHeaderHeight / constraints.maxHeight,
+            _kSheetMinHeightFractionCap,
+          );
+
+          final cachedSnapSizes = _cachedSnapSizes;
+          final snapSizes =
+              cachedSnapSizes != null &&
+                  cachedSnapSizes.first == sheetMinFraction &&
+                  cachedSnapSizes.last == sheetMaxFraction
+              ? cachedSnapSizes
+              : _cachedSnapSizes = List.unmodifiable([
+                  sheetMinFraction,
+                  _kSheetHeightFraction,
+                  sheetMaxFraction,
+                ]);
+
+          // 시트를 중간보다 위로 올리면 내 위치·재검색 버튼은 시트에 덮이거나
+          // 밀려 올라가 겹쳐 보이므로 숨긴다.
+          final showFloatingButtons =
+              !_hasSearched ||
+              _sheetExtent <= _kSheetHeightFraction + _kSheetSizeEpsilon;
 
           return Stack(
             children: [
@@ -1068,13 +1345,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   left: 0,
                   right: 0,
                   child: Center(
-                    child: _ResearchAreaButton(onTap: _handleResearchThisArea),
+                    child: _FadeOutWhenHidden(
+                      visible: showFloatingButtons,
+                      child: _ResearchAreaButton(
+                        onTap: _handleResearchThisArea,
+                      ),
+                    ),
                   ),
                 ),
               Positioned(
                 right: 16.w,
                 bottom: _hasSearched ? sheetHeight + 16.h : 24.h,
-                child: _MyLocationButton(onTap: _handleMyLocationTap),
+                child: _FadeOutWhenHidden(
+                  visible: showFloatingButtons,
+                  child: _MyLocationButton(onTap: _handleMyLocationTap),
+                ),
               ),
               if (_hasSearched)
                 Positioned.fill(
@@ -1089,23 +1374,24 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     },
                     child: DraggableScrollableSheet(
                       controller: _sheetController,
+                      // 하단(최소) / 중간(처음 열릴 때) / 상단(검색창 아래)
+                      // 3단계. 손을 놓으면 가장 가까운 단계로, 튕기면 그
+                      // 방향의 바로 다음 단계로 붙는다 — 상단에서 길게 끌어
+                      // 내리면 하단, 짧게 내리면 중간에서 멈춘다.
                       initialChildSize: _kSheetHeightFraction,
-                      minChildSize: _kSheetMinHeightFraction,
-                      maxChildSize: _kSheetHeightFraction,
+                      minChildSize: sheetMinFraction,
+                      maxChildSize: sheetMaxFraction,
                       snap: true,
-                      snapSizes: const [
-                        _kSheetMinHeightFraction,
-                        _kSheetHeightFraction,
-                      ],
-                      builder: (context, scrollController) {
-                        _bindSheetScrollController(scrollController);
+                      snapSizes: snapSizes,
+                      builder: (context, sheetScrollController) {
                         return _ResultSheet(
+                          sheetScrollController: sheetScrollController,
                           isLoading: _isLoading,
                           results: _results,
                           activeIndex: _activeIndex,
                           currentPosition: _currentPosition,
                           selectedFields: selectedFields,
-                          scrollController: scrollController,
+                          scrollController: _listScrollController,
                           expandedFilter: _expandedFilter,
                           onToggleFilter: _handleToggleFilter,
                           selectedCategory: _selectedCategory,
@@ -1119,8 +1405,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           onInfoTap: _handleInfoTap,
                           isGuest: user == null,
                           sheetController: _sheetController,
-                          minChildSize: _kSheetMinHeightFraction,
-                          maxChildSize: _kSheetHeightFraction,
+                          snapSizes: snapSizes,
+                          onHeaderHeightChanged: _handleSheetHeaderHeight,
                         );
                       },
                     ),
@@ -1292,6 +1578,197 @@ class _CategoryChip extends StatelessWidget {
   }
 }
 
+/// 시트 목록 스크롤 물리. 목록 맨 위에서 아래로 당길 때 "넘친 만큼"을
+/// OverscrollNotification으로 받아야 시트를 내릴 수 있어서
+/// ([_ListPullDownToCollapse]), iOS 기본 바운스 대신 Clamping으로 고정한다.
+/// 결과가 한두 개뿐이라 목록이 화면보다 짧을 때도 당기기가 먹도록
+/// AlwaysScrollable로 감싼다.
+const _kSheetListPhysics = AlwaysScrollableScrollPhysics(
+  parent: ClampingScrollPhysics(),
+);
+
+/// 손을 놓았을 때 시트를 붙일 단계를 골라 이동한다. DraggableScrollableSheet
+/// 자체 snap과 같은 규칙: 거의 멈춘 채 놓으면 가장 가까운 단계로, 튕기면 그
+/// 방향의 바로 다음 단계로. [velocity]는 아래로 갈수록 양수(DragEndDetails
+/// .primaryVelocity와 같은 부호).
+void _snapSheet(
+  DraggableScrollableController controller,
+  List<double> snapSizes,
+  double velocity,
+) {
+  if (!controller.isAttached) return;
+  final size = controller.size;
+
+  double target;
+  if (velocity.abs() < kMinFlingVelocity) {
+    target = snapSizes.reduce(
+      (a, b) => (a - size).abs() <= (b - size).abs() ? a : b,
+    );
+  } else if (velocity > 0) {
+    target = snapSizes.lastWhere(
+      (s) => s < size - 0.001,
+      orElse: () => snapSizes.first,
+    );
+  } else {
+    target = snapSizes.firstWhere(
+      (s) => s > size + 0.001,
+      orElse: () => snapSizes.last,
+    );
+  }
+  controller.animateTo(
+    target,
+    duration: const Duration(milliseconds: 200),
+    curve: Curves.easeOut,
+  );
+}
+
+/// 결과 목록을 맨 위까지 올린 상태에서 손가락으로 더 아래로 당기면, 목록
+/// 대신 시트를 그만큼 내린다(카카오맵 장소 목록과 같은 동작). 목록이 아직
+/// 위로 더 스크롤될 수 있을 때는 목록만 스크롤된다 — 중간/상단 단계 모두에서
+/// 목록 스크롤이 먼저다. 시트를 위로 키우는 건 필터 줄 드래그로만 한다.
+class _ListPullDownToCollapse extends StatefulWidget {
+  const _ListPullDownToCollapse({
+    required this.sheetController,
+    required this.snapSizes,
+    required this.child,
+  });
+
+  final DraggableScrollableController sheetController;
+  final List<double> snapSizes;
+  final Widget child;
+
+  @override
+  State<_ListPullDownToCollapse> createState() =>
+      _ListPullDownToCollapseState();
+}
+
+class _ListPullDownToCollapseState extends State<_ListPullDownToCollapse> {
+  // 이번 드래그 제스처에서 목록 대신 시트를 움직였는지. 손을 놓을 때 이게
+  // true일 때만 시트를 단계에 맞춰 붙인다.
+  bool _movingSheet = false;
+
+  bool _handleNotification(ScrollNotification notification) {
+    // 카드 안 가로 스크롤 등 중첩 스크롤은 무시하고, 목록 자신만 본다.
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final controller = widget.sheetController;
+    if (!controller.isAttached) return false;
+
+    if (notification is OverscrollNotification &&
+        notification.dragDetails != null &&
+        notification.overscroll < 0) {
+      // 맨 위에서 아래로 당긴 만큼(overscroll은 음수) 시트를 줄인다.
+      _movingSheet = true;
+      final next =
+          (controller.size - controller.pixelsToSize(-notification.overscroll))
+              .clamp(widget.snapSizes.first, widget.snapSizes.last);
+      controller.jumpTo(next);
+    } else if (notification is ScrollEndNotification && _movingSheet) {
+      _movingSheet = false;
+      _snapSheet(
+        controller,
+        widget.snapSizes,
+        notification.dragDetails?.primaryVelocity ?? 0,
+      );
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleNotification,
+      child: widget.child,
+    );
+  }
+}
+
+enum _SheetContentSlot { header, body }
+
+/// 바텀시트 내용 배치: 필터 줄(header)은 폭만 맞추고 높이는 제 크기대로,
+/// 목록(body)은 그 아래 남은 높이(0 미만이면 0)를 꽉 채운다.
+class _SheetContentLayout extends MultiChildLayoutDelegate {
+  @override
+  void performLayout(Size size) {
+    final headerSize = layoutChild(
+      _SheetContentSlot.header,
+      BoxConstraints(minWidth: size.width, maxWidth: size.width),
+    );
+    positionChild(_SheetContentSlot.header, Offset.zero);
+    final bodyHeight = math.max(0.0, size.height - headerSize.height);
+    layoutChild(
+      _SheetContentSlot.body,
+      BoxConstraints.tight(Size(size.width, bodyHeight)),
+    );
+    positionChild(_SheetContentSlot.body, Offset(0, headerSize.height));
+  }
+
+  @override
+  bool shouldRelayout(covariant _SheetContentLayout oldDelegate) => false;
+}
+
+/// 자식이 레이아웃된 실제 크기가 바뀔 때마다 알려준다(다음 프레임에 콜백).
+class _SizeReporter extends SingleChildRenderObjectWidget {
+  const _SizeReporter({required this.onSize, required super.child});
+
+  final ValueChanged<Size> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSizeReporter(onSize);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderSizeReporter renderObject,
+  ) {
+    renderObject.onSize = onSize;
+  }
+}
+
+class _RenderSizeReporter extends RenderProxyBox {
+  _RenderSizeReporter(this.onSize);
+
+  ValueChanged<Size> onSize;
+  Size? _lastSize;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final current = size;
+    if (current == _lastSize) return;
+    _lastSize = current;
+    // 레이아웃 도중엔 setState를 부를 수 없으니 프레임이 끝난 뒤 알린다.
+    WidgetsBinding.instance.addPostFrameCallback((_) => onSize(current));
+  }
+}
+
+/// 지도 위 떠 있는 버튼(내 위치/재검색)을 시트를 끝까지 올리는 동안 숨긴다.
+/// 시트 높이가 중간 단계 경계를 넘나들 때마다 툭툭 사라졌다 나타나지 않게
+/// 짧게 페이드시키고, 숨겨진 동안엔 터치도 막는다.
+class _FadeOutWhenHidden extends StatelessWidget {
+  const _FadeOutWhenHidden({required this.visible, required this.child});
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: ExcludeSemantics(
+        excluding: !visible,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: const Duration(milliseconds: 150),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 class _MyLocationButton extends StatelessWidget {
   const _MyLocationButton({required this.onTap});
 
@@ -1389,6 +1866,7 @@ class _ResultSheet extends StatelessWidget {
     required this.currentPosition,
     required this.selectedFields,
     required this.scrollController,
+    required this.sheetScrollController,
     required this.expandedFilter,
     required this.onToggleFilter,
     required this.selectedCategory,
@@ -1401,16 +1879,27 @@ class _ResultSheet extends StatelessWidget {
     required this.onInfoTap,
     required this.isGuest,
     required this.sheetController,
-    required this.minChildSize,
-    required this.maxChildSize,
+    required this.snapSizes,
+    required this.onHeaderHeightChanged,
   });
+
+  final ValueChanged<double> onHeaderHeightChanged;
 
   final bool isLoading;
   final List<TourSpot> results;
   final int activeIndex;
   final LatLng currentPosition;
   final Set<AccessibilityField> selectedFields;
+
+  /// 결과 목록 스크롤 컨트롤러(화면 소유, 시트와 독립).
   final ScrollController scrollController;
+
+  /// DraggableScrollableSheet가 builder로 내려준 컨트롤러. 목록에는 쓰지
+  /// 않지만([_MapScreenState._listScrollController] 참고), sheetController의
+  /// jumpTo/animateTo가 이 컨트롤러에 붙은 스크롤 위치를 통해 동작하므로
+  /// 어딘가엔 반드시 붙어 있어야 한다 — 그래서 스크롤되지 않는 필터 줄
+  /// 영역에 붙여둔다.
+  final ScrollController sheetScrollController;
   final _FilterKind? expandedFilter;
   final ValueChanged<_FilterKind> onToggleFilter;
   final TourCategory? selectedCategory;
@@ -1423,31 +1912,32 @@ class _ResultSheet extends StatelessWidget {
   final VoidCallback onInfoTap;
   final bool isGuest;
   final DraggableScrollableController sheetController;
-  final double minChildSize;
-  final double maxChildSize;
+
+  /// 시트가 멈추는 높이 비율들(하단→상단 오름차순). DraggableScrollableSheet의
+  /// snapSizes와 같은 값이어야, 목록을 잡고 끌 때와 필터 줄을 잡고 끌 때
+  /// 멈추는 위치가 같다.
+  final List<double> snapSizes;
 
   /// 카테고리/정렬/적합레벨 pill 줄 영역은 스크롤 목록이 아니라서, 그 위에서
   /// 손가락을 끌어도 DraggableScrollableSheet의 기본 드래그 제스처가 먹지
   /// 않는다(리스트를 잡고 내리는 것만 되던 이유). 이 영역을 직접 드래그하면
   /// sheetController로 시트 크기를 수동으로 따라가게 한다.
-  void _handleHeaderDragUpdate(DragUpdateDetails details, double screenHeight) {
+  ///
+  /// 이동량은 시트 비율의 기준인 "시트 부모 영역 높이"로 환산해야 손가락을
+  /// 1:1로 따라간다(예전엔 기기 전체 화면 높이로 나눠서 시트가 손가락보다
+  /// 덜 움직였다) — 그 환산은 controller의 pixelsToSize가 해준다.
+  void _handleHeaderDragUpdate(DragUpdateDetails details) {
+    if (!sheetController.isAttached) return;
     final delta = details.primaryDelta ?? 0;
-    if (screenHeight <= 0) return;
-    final next = (sheetController.size - delta / screenHeight).clamp(
-      minChildSize,
-      maxChildSize,
-    );
+    final next = (sheetController.size - sheetController.pixelsToSize(delta))
+        .clamp(snapSizes.first, snapSizes.last);
     sheetController.jumpTo(next);
   }
 
+  /// DraggableScrollableSheet 자체 snap과 같은 규칙: 거의 멈춘 채 손을 놓으면
+  /// 가장 가까운 단계로, 튕기면 그 방향의 바로 다음 단계로.
   void _handleHeaderDragEnd(DragEndDetails details) {
-    final mid = (minChildSize + maxChildSize) / 2;
-    final target = sheetController.size >= mid ? maxChildSize : minChildSize;
-    sheetController.animateTo(
-      target,
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOut,
-    );
+    _snapSheet(sheetController, snapSizes, details.primaryVelocity ?? 0);
   }
 
   @override
@@ -1471,42 +1961,24 @@ class _ResultSheet extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          Column(
+          // 필터 줄은 제 높이 그대로, 목록은 남은 높이(0 이상)만 받는다.
+          // Column+Expanded였을 땐 시트가 하단 단계(=필터 줄 높이)에 있을 때
+          // 필터 줄이 커지면(2차 옵션 펼침, 기기별 폰트·글자 크기 차이 등)
+          // 하단 높이가 따라오기 전 프레임에 "bottom overflowed" 경고가 났다.
+          // 넘치는 부분은 시트 Container의 clip으로 잘린다.
+          CustomMultiChildLayout(
+            delegate: _SheetContentLayout(),
             children: [
-              GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragUpdate: (details) => _handleHeaderDragUpdate(
-                  details,
-                  MediaQuery.sizeOf(context).height,
-                ),
-                onVerticalDragEnd: _handleHeaderDragEnd,
-                child: Column(
-                  children: [
-                    SizedBox(height: 18.h),
-                    _FilterSection(
-                      expandedFilter: expandedFilter,
-                      onToggleFilter: onToggleFilter,
-                      selectedCategory: selectedCategory,
-                      onCategorySelected: onCategorySelected,
-                      sortOption: sortOption,
-                      onSortSelected: onSortSelected,
-                      minFitLevel: minFitLevel,
-                      onMinFitLevelSelected: onMinFitLevelSelected,
-                      onInfoTap: onInfoTap,
-                    ),
-                    // 1차 영역 바로 아래 구분선은 _FilterSection이 항상
-                    // 그려주므로(펼침 여부와 무관하게 고정 위치), 여기서는
-                    // 2차 옵션 줄까지 펼쳐졌을 때 그 아래를 마저 닫는
-                    // 구분선만 추가로 그린다.
-                    if (expandedFilter != null)
-                      Container(height: 0.5.h, color: AppColors.faintDivider),
-                  ],
-                ),
-              ),
-              Expanded(
+              LayoutId(id: _SheetContentSlot.header, child: _buildHeader()),
+              LayoutId(
+                id: _SheetContentSlot.body,
                 child: ColoredBox(
                   color: AppColors.bottomSheetBackground,
-                  child: _buildBody(context),
+                  child: _ListPullDownToCollapse(
+                    sheetController: sheetController,
+                    snapSizes: snapSizes,
+                    child: _buildBody(context),
+                  ),
                 ),
               ),
             ],
@@ -1522,6 +1994,49 @@ class _ResultSheet extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildHeader() {
+    // 하단 단계 높이를 이 필터 줄의 실제 높이에 맞추려고 잰다
+    // ([_MapScreenState._sheetHeaderHeight]).
+    return _SizeReporter(
+      onSize: (size) => onHeaderHeightChanged(size.height),
+      child:
+          // 스크롤은 안 되는(NeverScrollable) 자리에 시트 컨트롤러만
+          // 붙여둔다 — [sheetScrollController] 설명 참고. 드래그는
+          // 아래 GestureDetector가 직접 처리한다.
+          SingleChildScrollView(
+            controller: sheetScrollController,
+            physics: const NeverScrollableScrollPhysics(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragUpdate: _handleHeaderDragUpdate,
+              onVerticalDragEnd: _handleHeaderDragEnd,
+              child: Column(
+                children: [
+                  SizedBox(height: _kSheetHeaderTopGap.h),
+                  _FilterSection(
+                    expandedFilter: expandedFilter,
+                    onToggleFilter: onToggleFilter,
+                    selectedCategory: selectedCategory,
+                    onCategorySelected: onCategorySelected,
+                    sortOption: sortOption,
+                    onSortSelected: onSortSelected,
+                    minFitLevel: minFitLevel,
+                    onMinFitLevelSelected: onMinFitLevelSelected,
+                    onInfoTap: onInfoTap,
+                  ),
+                  // 1차 영역 바로 아래 구분선은 _FilterSection이 항상
+                  // 그려주므로(펼침 여부와 무관하게 고정 위치), 여기서는
+                  // 2차 옵션 줄까지 펼쳐졌을 때 그 아래를 마저 닫는
+                  // 구분선만 추가로 그린다.
+                  if (expandedFilter != null)
+                    Container(height: 0.5.h, color: AppColors.faintDivider),
+                ],
+              ),
+            ),
+          ),
     );
   }
 
@@ -1544,7 +2059,7 @@ class _ResultSheet extends StatelessWidget {
             // 상하 인셋이 자동으로 끼워들어가 중앙 정렬한 문구가 진짜
             // 중앙보다 아래로 처져 보였다.
             padding: EdgeInsets.zero,
-            physics: const AlwaysScrollableScrollPhysics(),
+            physics: _kSheetListPhysics,
             children: [
               SizedBox(
                 height: constraints.maxHeight,
@@ -1575,6 +2090,7 @@ class _ResultSheet extends StatelessWidget {
       // 바깥에는 별도 여백이 없어야 하므로, 리스트는 필터 영역 바로 밑에서
       // 시작해야 한다 — 그래서 여기 별도 padding을 더하지 않는다.
       padding: EdgeInsets.zero,
+      physics: _kSheetListPhysics,
       // 이미지 없는 여행지는 카드가 더 짧아 항목마다 높이가 다를 수 있어서
       // 고정 itemExtent 대신 항목별로 높이를 계산해주는 빌더를 쓴다.
       itemExtentBuilder: (index, _) =>
@@ -1730,7 +2246,7 @@ class _FilterSection extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   child: Icon(
                     Icons.info_outline,
-                    size: 29.r,
+                    size: _kFilterInfoIconSize.r,
                     color: AppColors.primary,
                   ),
                 ),
@@ -1743,8 +2259,11 @@ class _FilterSection extends StatelessWidget {
         // 영역 자체의 경계선(구분선)을 밀어 올리거나 내리면 안 된다. 그래서
         // 이 구분선은 펼침 여부와 무관하게 항상 그리고, 2차 옵션 줄만
         // 조건부로 그 아래에 덧붙인다.
-        SizedBox(height: 16.h),
-        Container(height: 0.5.h, color: AppColors.faintDivider),
+        SizedBox(height: _kFilterRowBottomGap.h),
+        Container(
+          height: _kFilterDividerHeight.h,
+          color: AppColors.faintDivider,
+        ),
         if (expandedFilter != null) SizedBox(height: 13.h),
         if (expandedFilter == _FilterKind.category)
           SizedBox(
@@ -1878,7 +2397,7 @@ class _FilterPill extends StatelessWidget {
         // 너비가 안 흔들리게 한다.
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          height: 33.h,
+          height: _kFilterPillHeight.h,
           padding: EdgeInsets.symmetric(horizontal: 14.w),
           alignment: Alignment.center,
           decoration: BoxDecoration(
