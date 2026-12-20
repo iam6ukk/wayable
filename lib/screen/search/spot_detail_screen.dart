@@ -10,12 +10,11 @@ import '../../model/tour/tour_accessibility_info.dart';
 import '../../model/tour/tour_common_info.dart';
 import '../../model/tour/tour_intro_info.dart';
 import '../../model/tour/tour_spot.dart';
-import '../../providers/auth_provider.dart';
 import '../../providers/bookmark_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../services/tour/tour_detail_service.dart';
 import '../../theme/app_colors.dart';
-import '../../widgets/app_dialog.dart';
+import '../../widgets/guest_login_gate.dart';
 import '../../widgets/bottom_nav_bar.dart';
 import '../../widgets/chevron_icon.dart';
 import '../../widgets/image_placeholder.dart';
@@ -24,7 +23,6 @@ import '../../widgets/top_logo_banner.dart';
 import '../../widgets/toast.dart';
 import '../../model/tour/tour_facility_fields.dart';
 import '../../utils/app_logger.dart';
-import '../auth/login_screen.dart';
 import '../bookmark/save_to_folder_sheet.dart';
 import 'map_screen.dart';
 
@@ -207,19 +205,8 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
     bool isBookmarked,
     TourSpot resolvedSpot,
   ) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
+    if (isGuestUser(ref)) {
+      await showGuestLoginDialog(context);
       return;
     }
 
@@ -236,19 +223,8 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
   /// 그냥 tabSwitchRequestProvider만 채우고 pop하면 그 판단 없이 바로
   /// 저장목록/마이페이지 화면이 열려버린다.
   Future<void> _handleBottomNavTap(BottomNavTab tab) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest && kMemberOnlyTabs.contains(tab)) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
+    if (kMemberOnlyTabs.contains(tab) && isGuestUser(ref)) {
+      await showGuestLoginDialog(context);
       return;
     }
 

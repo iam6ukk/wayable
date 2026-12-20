@@ -4,14 +4,12 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../model/faq/faq_category.dart';
 import '../../model/faq/faq_data.dart';
 import '../../model/faq/faq_item.dart';
-import '../../providers/auth_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../theme/app_colors.dart';
-import '../../widgets/app_dialog.dart';
+import '../../widgets/guest_login_gate.dart';
 import '../../widgets/bottom_nav_bar.dart';
 import '../../widgets/chevron_icon.dart';
 import '../../widgets/top_logo_banner.dart';
-import '../auth/login_screen.dart';
 
 class FaqScreen extends ConsumerStatefulWidget {
   const FaqScreen({super.key});
@@ -29,19 +27,8 @@ class _FaqScreenState extends ConsumerState<FaqScreen> {
   /// 그냥 tabSwitchRequestProvider만 채우고 pop하면 그 판단 없이 바로
   /// 저장목록/마이페이지 화면이 열려버린다.
   Future<void> _handleBottomNavTap(BottomNavTab tab) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest && kMemberOnlyTabs.contains(tab)) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
+    if (kMemberOnlyTabs.contains(tab) && isGuestUser(ref)) {
+      await showGuestLoginDialog(context);
       return;
     }
 
@@ -155,9 +142,7 @@ class _FaqScreenState extends ConsumerState<FaqScreen> {
             color: Colors.white,
             borderRadius: BorderRadius.circular(36.r),
             border: Border.all(
-              color: isSelected
-                  ? AppColors.textPrimary
-                  : AppColors.boldDivider,
+              color: isSelected ? AppColors.textPrimary : AppColors.boldDivider,
               width: isSelected ? 1 : 0.5,
             ),
           ),

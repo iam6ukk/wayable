@@ -1,16 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../providers/auth_provider.dart';
 import '../providers/bookmark_provider.dart';
 import '../providers/navigation_provider.dart';
-import '../screen/auth/login_screen.dart';
 import '../screen/home_screen.dart';
 import '../screen/myPage/mypage_screen.dart';
 import '../screen/bookmark/bookmark_screen.dart';
 import '../screen/search/explore_screen.dart';
 import '../screen/search/map_screen.dart';
-import '../widgets/app_dialog.dart';
+import '../widgets/guest_login_gate.dart';
 import '../widgets/bottom_nav_bar.dart';
 import '../widgets/toast.dart';
 import '../widgets/top_logo_banner.dart';
@@ -65,19 +63,8 @@ class _MainShellState extends ConsumerState<MainShell> {
   }
 
   Future<void> _handleTabSelected(BottomNavTab tab) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest && kMemberOnlyTabs.contains(tab)) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
+    if (kMemberOnlyTabs.contains(tab) && isGuestUser(ref)) {
+      await showGuestLoginDialog(context);
       return;
     }
     _switchTab(tab);

@@ -27,12 +27,11 @@ import '../../theme/app_colors.dart';
 import '../../utils/accessibility_fit_level.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/image_cache_size.dart';
-import '../../widgets/app_dialog.dart';
+import '../../widgets/guest_login_gate.dart';
 import '../../widgets/chevron_icon.dart';
 import '../../widgets/image_placeholder.dart';
 import '../../widgets/loading_overlay.dart';
 import '../../widgets/toast.dart';
-import '../auth/login_screen.dart';
 import '../bookmark/save_to_folder_sheet.dart';
 import 'spot_detail_screen.dart';
 
@@ -2547,19 +2546,8 @@ class _SpotListCard extends ConsumerWidget {
     WidgetRef ref,
     bool isBookmarked,
   ) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
+    if (isGuestUser(ref)) {
+      await showGuestLoginDialog(context);
       return;
     }
 
