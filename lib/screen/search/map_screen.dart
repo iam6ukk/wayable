@@ -2565,21 +2565,7 @@ class _SpotListCard extends ConsumerWidget {
   Future<TourSpot> _withGalleryImages(TourSpot spot) async {
     final fetched = await TourDetailService().fetchImages(spot.contentId);
     final gallery = fetched.where((url) => url != spot.firstImage).toList();
-    return TourSpot(
-      contentId: spot.contentId,
-      title: spot.title,
-      addr1: spot.addr1,
-      addr2: spot.addr2,
-      firstImage: spot.firstImage,
-      galleryImages: gallery.take(2).toList(),
-      contentTypeId: spot.contentTypeId,
-      mapX: spot.mapX,
-      mapY: spot.mapY,
-      lDongRegnCd: spot.lDongRegnCd,
-      lDongSignguCd: spot.lDongSignguCd,
-      supportedProfiles: spot.supportedProfiles,
-      populatedFields: spot.populatedFields,
-    );
+    return spot.copyWith(galleryImages: gallery.take(2).toList());
   }
 
   @override

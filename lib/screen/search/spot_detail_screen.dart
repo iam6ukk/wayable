@@ -234,22 +234,14 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
       bookmarkProvider.select((state) => state.isSaved(widget.spot.contentId)),
     );
     final images = _images;
-    final resolvedSpot = TourSpot(
-      contentId: widget.spot.contentId,
+    final resolvedSpot = widget.spot.copyWith(
       title: title,
       addr1: addr1,
       addr2: addr2,
-      firstImage: images.isEmpty ? null : images.first,
+      firstImage: images.firstOrNull,
       // 상세화면에서 스와이프로 보여준 나머지 이미지들도 그대로 저장해서,
       // 저장목록 화면의 3장짜리 썸네일 줄에 각각 다른 사진이 보이게 한다.
       galleryImages: images.length > 1 ? images.sublist(1) : const [],
-      contentTypeId: widget.spot.contentTypeId,
-      mapX: widget.spot.mapX,
-      mapY: widget.spot.mapY,
-      lDongRegnCd: widget.spot.lDongRegnCd,
-      lDongSignguCd: widget.spot.lDongSignguCd,
-      supportedProfiles: widget.spot.supportedProfiles,
-      populatedFields: widget.spot.populatedFields,
     );
 
     return Column(
