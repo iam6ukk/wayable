@@ -77,7 +77,9 @@ flutter:
   assets:
     - assets/images/
     - assets/data/
-    - assets/images/home/
+    - assets/images/home/banners/
+    - assets/images/home/situations/
+    - assets/images/home/ranking/
     - assets/images/common/
     - assets/images/explore/
     - assets/images/login/
