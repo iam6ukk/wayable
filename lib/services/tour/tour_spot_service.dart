@@ -43,7 +43,7 @@ class TourSpotService {
           .httpsCallable('searchTourSpots')
           .call<Object?>({
             if (keyword != null && keyword.isNotEmpty) 'keyword': keyword,
-            if (regionCode != null) 'regionCode': regionCode,
+            'regionCode': ?regionCode,
             if (categoryIds != null && categoryIds.isNotEmpty)
               'categoryIds': categoryIds,
             if (acceptableFields != null && acceptableFields.isNotEmpty)
