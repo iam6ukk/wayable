@@ -4,9 +4,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../model/faq/faq_category.dart';
 import '../../model/faq/faq_data.dart';
 import '../../model/faq/faq_item.dart';
-import '../../providers/navigation_provider.dart';
+import '../../navigation/sub_screen_tab_navigation.dart';
 import '../../theme/app_colors.dart';
-import '../../widgets/guest_login_gate.dart';
 import '../../widgets/bottom_nav_bar.dart';
 import '../../widgets/chevron_icon.dart';
 import '../../widgets/top_logo_banner.dart';
@@ -21,20 +20,6 @@ class FaqScreen extends ConsumerStatefulWidget {
 class _FaqScreenState extends ConsumerState<FaqScreen> {
   FaqCategory? _selectedCategory;
   final Set<String> _expandedQuestions = {};
-
-  /// 하단 탭 바 아이콘 탭. 회원 전용 탭(저장목록/마이페이지)은 MainShell의
-  /// _handleTabSelected와 같은 기준으로 비회원을 먼저 걸러야 한다 — 여기서
-  /// 그냥 tabSwitchRequestProvider만 채우고 pop하면 그 판단 없이 바로
-  /// 저장목록/마이페이지 화면이 열려버린다.
-  Future<void> _handleBottomNavTap(BottomNavTab tab) async {
-    if (kMemberOnlyTabs.contains(tab) && isGuestUser(ref)) {
-      await showGuestLoginDialog(context);
-      return;
-    }
-
-    ref.read(tabSwitchRequestProvider.notifier).state = tab;
-    Navigator.of(context).popUntil((route) => route.isFirst);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,7 +88,7 @@ class _FaqScreenState extends ConsumerState<FaqScreen> {
             ),
             BottomNavBar(
               currentTab: BottomNavTab.myPage,
-              onTabSelected: _handleBottomNavTap,
+              onTabSelected: (tab) => handleSubScreenTabTap(context, ref, tab),
             ),
           ],
         ),

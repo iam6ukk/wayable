@@ -11,9 +11,9 @@ import '../../model/tour/tour_common_info.dart';
 import '../../model/tour/tour_intro_info.dart';
 import '../../model/tour/tour_spot.dart';
 import '../../providers/bookmark_provider.dart';
-import '../../providers/navigation_provider.dart';
 import '../../services/tour/tour_detail_service.dart';
 import '../../theme/app_colors.dart';
+import '../../navigation/sub_screen_tab_navigation.dart';
 import '../../widgets/guest_login_gate.dart';
 import '../../widgets/bottom_nav_bar.dart';
 import '../../widgets/chevron_icon.dart';
@@ -191,7 +191,7 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
             ),
             BottomNavBar(
               currentTab: BottomNavTab.explore,
-              onTabSelected: _handleBottomNavTap,
+              onTabSelected: (tab) => handleSubScreenTabTap(context, ref, tab),
             ),
           ],
         ),
@@ -216,20 +216,6 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
     } else {
       showSaveToFolderSheet(context, ref, resolvedSpot);
     }
-  }
-
-  /// 하단 탭 바 아이콘 탭. 회원 전용 탭(저장목록/마이페이지)은 MainShell의
-  /// _handleTabSelected와 같은 기준으로 비회원을 먼저 걸러야 한다 — 여기서
-  /// 그냥 tabSwitchRequestProvider만 채우고 pop하면 그 판단 없이 바로
-  /// 저장목록/마이페이지 화면이 열려버린다.
-  Future<void> _handleBottomNavTap(BottomNavTab tab) async {
-    if (kMemberOnlyTabs.contains(tab) && isGuestUser(ref)) {
-      await showGuestLoginDialog(context);
-      return;
-    }
-
-    ref.read(tabSwitchRequestProvider.notifier).state = tab;
-    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Widget _buildHeader() {
