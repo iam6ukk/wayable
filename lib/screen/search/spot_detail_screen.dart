@@ -26,14 +26,29 @@ import '../../model/tour/tour_facility_fields.dart';
 import '../../utils/app_logger.dart';
 import '../auth/login_screen.dart';
 import '../bookmark/save_to_folder_sheet.dart';
+import 'map_screen.dart';
 
 /// 여행지 상세 화면. 탐색 결과 카드를 눌렀을 때 진입하며, contentId를 기준으로
 /// 공통정보(detailCommon2)/소개정보(detailIntro2)/무장애정보(detailWithTour2)를
 /// 조회해 시설 정보와 편의 정보(장애유형별 탭)를 보여준다.
+/// 상세 화면이 닫히며 돌려주는 값([Navigator.pop]의 result).
+enum SpotDetailExit {
+  /// "지도 보기": 이전 지도로 돌아가 이 여행지를 활성 핀으로 보여준다.
+  showOnMap,
+}
+
 class SpotDetailScreen extends ConsumerStatefulWidget {
-  const SpotDetailScreen({super.key, required this.spot});
+  const SpotDetailScreen({
+    super.key,
+    required this.spot,
+    this.openedFromMap = false,
+  });
 
   final TourSpot spot;
+
+  /// 지도 결과 카드에서 열렸는지. true면 "지도 보기"가 새 지도를 띄우지 않고
+  /// [SpotDetailExit.showOnMap]으로 pop한다(상세↔지도가 계속 쌓이지 않게).
+  final bool openedFromMap;
 
   @override
   ConsumerState<SpotDetailScreen> createState() => _SpotDetailScreenState();
@@ -250,6 +265,9 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
         : widget.spot.addr1;
     final addr2 = _common?.addr2;
     final fullAddress = addr2 == null ? addr1 : '$addr1 $addr2';
+    final canCopyAddress = fullAddress.trim().isNotEmpty;
+    // 좌표가 없으면 "지도 보기"를 숨긴다.
+    final canShowOnMap = widget.spot.mapX != null && widget.spot.mapY != null;
     final isBookmarked = ref.watch(
       bookmarkProvider.select((state) => state.isSaved(widget.spot.contentId)),
     );
@@ -316,30 +334,56 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
             color: AppColors.textSecondary,
           ),
         ),
-        if (fullAddress.trim().isNotEmpty) ...[
+        if (canCopyAddress || canShowOnMap) ...[
           SizedBox(height: 6.h),
-          Semantics(
-            label: '주소 복사',
-            button: true,
-            excludeSemantics: true,
-            child: GestureDetector(
-              onTap: () => _copyAddress(fullAddress),
-              behavior: HitTestBehavior.opaque,
-              child: Text(
-                '주소 복사',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  fontWeight: FontWeight.w400,
-                  color: AppColors.primary,
-                  decoration: TextDecoration.underline,
-                  decorationColor: AppColors.primary,
+          Row(
+            children: [
+              if (canCopyAddress)
+                _buildTextLink(
+                  label: '주소 복사',
+                  onTap: () => _copyAddress(fullAddress),
                 ),
-              ),
-            ),
+              if (canCopyAddress && canShowOnMap) SizedBox(width: 13.w),
+              if (canShowOnMap)
+                _buildTextLink(label: '지도 보기', onTap: _showOnMap),
+            ],
           ),
         ],
       ],
     );
+  }
+
+  /// 주소 아래 파란 밑줄 텍스트 링크("주소 복사"/"지도 보기").
+  Widget _buildTextLink({required String label, required VoidCallback onTap}) {
+    return Semantics(
+      label: label,
+      button: true,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.sp,
+            fontWeight: FontWeight.w400,
+            color: AppColors.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: AppColors.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 지도에서 열린 상세면 그 지도로 돌아가고, 그 외에서 열렸으면 이 여행지만
+  /// 보여주는 지도를 띄운다.
+  void _showOnMap() {
+    if (widget.openedFromMap) {
+      Navigator.of(context).pop(SpotDetailExit.showOnMap);
+      return;
+    }
+    openMapFocusedOn(context, widget.spot);
   }
 
   Future<void> _copyAddress(String address) async {
