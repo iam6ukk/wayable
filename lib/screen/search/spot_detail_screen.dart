@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,12 +10,11 @@ import '../../model/tour/tour_accessibility_info.dart';
 import '../../model/tour/tour_common_info.dart';
 import '../../model/tour/tour_intro_info.dart';
 import '../../model/tour/tour_spot.dart';
-import '../../providers/auth_provider.dart';
 import '../../providers/bookmark_provider.dart';
-import '../../providers/navigation_provider.dart';
 import '../../services/tour/tour_detail_service.dart';
 import '../../theme/app_colors.dart';
-import '../../widgets/app_dialog.dart';
+import '../../navigation/sub_screen_tab_navigation.dart';
+import '../../widgets/guest_login_gate.dart';
 import '../../widgets/bottom_nav_bar.dart';
 import '../../widgets/chevron_icon.dart';
 import '../../widgets/image_placeholder.dart';
@@ -23,16 +23,30 @@ import '../../widgets/top_logo_banner.dart';
 import '../../widgets/toast.dart';
 import '../../model/tour/tour_facility_fields.dart';
 import '../../utils/app_logger.dart';
-import '../auth/login_screen.dart';
 import '../bookmark/save_to_folder_sheet.dart';
+import 'map_screen.dart';
 
 /// 여행지 상세 화면. 탐색 결과 카드를 눌렀을 때 진입하며, contentId를 기준으로
 /// 공통정보(detailCommon2)/소개정보(detailIntro2)/무장애정보(detailWithTour2)를
 /// 조회해 시설 정보와 편의 정보(장애유형별 탭)를 보여준다.
+/// 상세 화면이 닫히며 돌려주는 값([Navigator.pop]의 result).
+enum SpotDetailExit {
+  /// "지도 보기": 이전 지도로 돌아가 이 여행지를 활성 핀으로 보여준다.
+  showOnMap,
+}
+
 class SpotDetailScreen extends ConsumerStatefulWidget {
-  const SpotDetailScreen({super.key, required this.spot});
+  const SpotDetailScreen({
+    super.key,
+    required this.spot,
+    this.openedFromMap = false,
+  });
 
   final TourSpot spot;
+
+  /// 지도 결과 카드에서 열렸는지. true면 "지도 보기"가 새 지도를 띄우지 않고
+  /// [SpotDetailExit.showOnMap]으로 pop한다(상세↔지도가 계속 쌓이지 않게).
+  final bool openedFromMap;
 
   @override
   ConsumerState<SpotDetailScreen> createState() => _SpotDetailScreenState();
@@ -177,7 +191,7 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
             ),
             BottomNavBar(
               currentTab: BottomNavTab.explore,
-              onTabSelected: _handleBottomNavTap,
+              onTabSelected: (tab) => handleSubScreenTabTap(context, ref, tab),
             ),
           ],
         ),
@@ -191,19 +205,8 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
     bool isBookmarked,
     TourSpot resolvedSpot,
   ) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
+    if (isGuestUser(ref)) {
+      await showGuestLoginDialog(context);
       return;
     }
 
@@ -215,31 +218,6 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
     }
   }
 
-  /// 하단 탭 바 아이콘 탭. 회원 전용 탭(저장목록/마이페이지)은 MainShell의
-  /// _handleTabSelected와 같은 기준으로 비회원을 먼저 걸러야 한다 — 여기서
-  /// 그냥 tabSwitchRequestProvider만 채우고 pop하면 그 판단 없이 바로
-  /// 저장목록/마이페이지 화면이 열려버린다.
-  Future<void> _handleBottomNavTap(BottomNavTab tab) async {
-    final isGuest = ref.read(authStateProvider).user == null;
-    if (isGuest && kMemberOnlyTabs.contains(tab)) {
-      final goLogin = await showTwoButtonDialog(
-        context,
-        content: '회원에게만 제공되는 기능입니다.\n로그인 하시겠습니까?',
-        primaryLabel: '로그인하기',
-        secondaryLabel: '취소',
-      );
-      if (goLogin == true && context.mounted) {
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LoginScreen()));
-      }
-      return;
-    }
-
-    ref.read(tabSwitchRequestProvider.notifier).state = tab;
-    Navigator.of(context).popUntil((route) => route.isFirst);
-  }
-
   Widget _buildHeader() {
     final title = _common?.title.isNotEmpty == true
         ? _common!.title
@@ -248,26 +226,22 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
         ? _common!.addr1
         : widget.spot.addr1;
     final addr2 = _common?.addr2;
+    final fullAddress = addr2 == null ? addr1 : '$addr1 $addr2';
+    final canCopyAddress = fullAddress.trim().isNotEmpty;
+    // 좌표가 없으면 "지도 보기"를 숨긴다.
+    final canShowOnMap = widget.spot.mapX != null && widget.spot.mapY != null;
     final isBookmarked = ref.watch(
       bookmarkProvider.select((state) => state.isSaved(widget.spot.contentId)),
     );
     final images = _images;
-    final resolvedSpot = TourSpot(
-      contentId: widget.spot.contentId,
+    final resolvedSpot = widget.spot.copyWith(
       title: title,
       addr1: addr1,
       addr2: addr2,
-      firstImage: images.isEmpty ? null : images.first,
+      firstImage: images.firstOrNull,
       // 상세화면에서 스와이프로 보여준 나머지 이미지들도 그대로 저장해서,
       // 저장목록 화면의 3장짜리 썸네일 줄에 각각 다른 사진이 보이게 한다.
       galleryImages: images.length > 1 ? images.sublist(1) : const [],
-      contentTypeId: widget.spot.contentTypeId,
-      mapX: widget.spot.mapX,
-      mapY: widget.spot.mapY,
-      lDongRegnCd: widget.spot.lDongRegnCd,
-      lDongSignguCd: widget.spot.lDongSignguCd,
-      supportedProfiles: widget.spot.supportedProfiles,
-      populatedFields: widget.spot.populatedFields,
     );
 
     return Column(
@@ -307,15 +281,69 @@ class _SpotDetailScreenState extends ConsumerState<SpotDetailScreen> {
         ),
         SizedBox(height: 6.h),
         Text(
-          addr2 == null ? addr1 : '$addr1 $addr2',
+          fullAddress,
           style: TextStyle(
             fontSize: 12.sp,
             fontWeight: FontWeight.w300,
             color: AppColors.textSecondary,
           ),
         ),
+        if (canCopyAddress || canShowOnMap) ...[
+          SizedBox(height: 6.h),
+          Row(
+            children: [
+              if (canCopyAddress)
+                _buildTextLink(
+                  label: '주소 복사',
+                  onTap: () => _copyAddress(fullAddress),
+                ),
+              if (canCopyAddress && canShowOnMap) SizedBox(width: 13.w),
+              if (canShowOnMap)
+                _buildTextLink(label: '지도 보기', onTap: _showOnMap),
+            ],
+          ),
+        ],
       ],
     );
+  }
+
+  /// 주소 아래 파란 밑줄 텍스트 링크("주소 복사"/"지도 보기").
+  Widget _buildTextLink({required String label, required VoidCallback onTap}) {
+    return Semantics(
+      label: label,
+      button: true,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.sp,
+            fontWeight: FontWeight.w400,
+            color: AppColors.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: AppColors.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 지도에서 열린 상세면 그 지도로 돌아가고, 그 외에서 열렸으면 이 여행지만
+  /// 보여주는 지도를 띄운다.
+  void _showOnMap() {
+    if (widget.openedFromMap) {
+      Navigator.of(context).pop(SpotDetailExit.showOnMap);
+      return;
+    }
+    openMapFocusedOn(context, widget.spot);
+  }
+
+  Future<void> _copyAddress(String address) async {
+    await Clipboard.setData(ClipboardData(text: address.trim()));
+    if (!mounted) return;
+    showAndroidToast(context, '주소가 복사되었습니다.');
   }
 
   // TalkBack이 켜져 있으면 좌우 스와이프 제스처를 TalkBack 자신의 다음/이전

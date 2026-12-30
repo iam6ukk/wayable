@@ -49,6 +49,7 @@ dependencies:
   kakao_map_sdk: ^1.2.6
   cached_network_image: ^3.4.1
   flutter_svg: ^2.2.1
+  flutter_compass: ^0.8.1
 
 dev_dependencies:
   change_app_package_name: ^1.5.0
@@ -76,7 +77,9 @@ flutter:
   assets:
     - assets/images/
     - assets/data/
-    - assets/images/home/
+    - assets/images/home/banners/
+    - assets/images/home/situations/
+    - assets/images/home/ranking/
     - assets/images/common/
     - assets/images/explore/
     - assets/images/login/

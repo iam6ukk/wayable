@@ -72,6 +72,41 @@ class TourSpot {
     this.bookmarkCount = 0,
   });
 
+  /// 넘긴 값만 바꾼 복사본. 넘기지 않은(null) 값은 기존 값을 유지한다.
+  TourSpot copyWith({
+    String? contentId,
+    String? title,
+    String? addr1,
+    String? addr2,
+    String? firstImage,
+    List<String>? galleryImages,
+    String? contentTypeId,
+    double? mapX,
+    double? mapY,
+    String? lDongRegnCd,
+    String? lDongSignguCd,
+    Set<AccessibilityProfile>? supportedProfiles,
+    Set<AccessibilityField>? populatedFields,
+    int? bookmarkCount,
+  }) {
+    return TourSpot(
+      contentId: contentId ?? this.contentId,
+      title: title ?? this.title,
+      addr1: addr1 ?? this.addr1,
+      addr2: addr2 ?? this.addr2,
+      firstImage: firstImage ?? this.firstImage,
+      galleryImages: galleryImages ?? this.galleryImages,
+      contentTypeId: contentTypeId ?? this.contentTypeId,
+      mapX: mapX ?? this.mapX,
+      mapY: mapY ?? this.mapY,
+      lDongRegnCd: lDongRegnCd ?? this.lDongRegnCd,
+      lDongSignguCd: lDongSignguCd ?? this.lDongSignguCd,
+      supportedProfiles: supportedProfiles ?? this.supportedProfiles,
+      populatedFields: populatedFields ?? this.populatedFields,
+      bookmarkCount: bookmarkCount ?? this.bookmarkCount,
+    );
+  }
+
   factory TourSpot.fromFirestore(String id, Map<String, dynamic> data) {
     final basic = (data['basic'] as Map<String, dynamic>?) ?? const {};
     final accessibility = data['accessibility'] as Map<String, dynamic>?;

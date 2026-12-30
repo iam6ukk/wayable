@@ -50,15 +50,12 @@ const _kSeasonLabels = {
   _Season.winter: '겨울',
 };
 
-// 월별 안내 슬라이드 이미지. 아직 준비되지 않은 달(1~7월)은 이 맵에 없고,
-// 그런 달엔 _buildGuideSlide()가 기존 계절색+문구 폴백을 그대로 보여준다.
-const _kMonthGuideImages = {
-  8: 'assets/images/home/banner_aug.jpg',
-  9: 'assets/images/home/banner_sep.jpg',
-  10: 'assets/images/home/banner_oct.jpg',
-  11: 'assets/images/home/banner_nov.jpg',
-  12: 'assets/images/home/banner_dec.jpg',
-};
+/// 월별 배너 경로(assets/images/home/banners/banner_YYYYMM.jpg).
+/// 그 달 파일이 없으면 계절 안내로 대신한다([_buildSeasonGuideFallback]).
+String _monthlyBannerPath(DateTime date) {
+  final yyyymm = '${date.year}${date.month.toString().padLeft(2, '0')}';
+  return 'assets/images/home/banners/banner_$yyyymm.jpg';
+}
 
 const _kAccessibilityCardLabels = {
   AccessibilityProfile.physicalAssist: '지체장애 보조',
@@ -70,15 +67,15 @@ const _kAccessibilityCardLabels = {
 
 const _kAccessibilityCardImages = {
   AccessibilityProfile.physicalAssist:
-      'assets/images/home/situation_physicalAssist.png',
+      'assets/images/home/situations/physicalAssist.png',
   AccessibilityProfile.hearingAssist:
-      'assets/images/home/situation_hearingAssist.png',
+      'assets/images/home/situations/hearingAssist.png',
   AccessibilityProfile.visionAssist:
-      'assets/images/home/situation_visionAssist.png',
+      'assets/images/home/situations/visionAssist.png',
   AccessibilityProfile.infantFamily:
-      'assets/images/home/situation_infantFamily.jpg',
+      'assets/images/home/situations/infantFamily.jpg',
   AccessibilityProfile.seniorCompanion:
-      'assets/images/home/situation_seniorCompanion.png',
+      'assets/images/home/situations/seniorCompanion.png',
 };
 
 const _kAccessibilityCardImageScale = {
@@ -89,11 +86,11 @@ const _kAccessibilityCardImageScale = {
 };
 
 const _kRankBadgeImages = {
-  1: 'assets/images/home/ranking_1st.svg',
-  2: 'assets/images/home/ranking_2nd.svg',
-  3: 'assets/images/home/ranking_3rd.svg',
-  4: 'assets/images/home/ranking_4th.png',
-  5: 'assets/images/home/ranking_5th.png',
+  1: 'assets/images/home/ranking/1st.svg',
+  2: 'assets/images/home/ranking/2nd.svg',
+  3: 'assets/images/home/ranking/3rd.svg',
+  4: 'assets/images/home/ranking/4th.png',
+  5: 'assets/images/home/ranking/5th.png',
 };
 
 const _kMostSavedCardHeight = 141.0;
@@ -1004,13 +1001,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildGuideSlide() {
-    final month = _nowInKst().month;
-    final monthImage = _kMonthGuideImages[month];
-    if (monthImage != null) {
-      return Image.asset(monthImage, fit: BoxFit.cover);
-    }
+    final now = _nowInKst();
+    return Image.asset(
+      _monthlyBannerPath(now),
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) =>
+          _buildSeasonGuideFallback(now.month),
+    );
+  }
 
-    // 아직 배너 이미지가 없는 달(1~7월)은 기존 계절색+문구 폴백을 보여준다.
+  /// 배너 이미지가 없는 달의 계절색+문구 안내.
+  Widget _buildSeasonGuideFallback(int month) {
     final season = _seasonForMonth(month);
     return DecoratedBox(
       decoration: BoxDecoration(color: _kSeasonGuideColors[season]),

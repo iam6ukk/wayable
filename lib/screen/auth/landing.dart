@@ -9,8 +9,7 @@ import 'package:wayable/theme/app_colors.dart';
 
 // Hero flight(위치/크기 보간)에 easeInOutCubic 커브를 적용해 축소 움직임을 매끄럽게 만듦
 class _EasedRectTween extends Tween<Rect?> {
-  _EasedRectTween({required Rect? begin, required Rect? end})
-    : super(begin: begin, end: end);
+  _EasedRectTween({super.begin, super.end});
 
   @override
   Rect? lerp(double t) {
@@ -41,7 +40,9 @@ class _LandingPageState extends ConsumerState<LandingPage> {
   @override
   void initState() {
     super.initState();
-    _restoreSessionFuture = ref.read(authStateProvider.notifier).restoreSession();
+    _restoreSessionFuture = ref
+        .read(authStateProvider.notifier)
+        .restoreSession();
     _startEntrance();
   }
 
